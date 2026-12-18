@@ -161,7 +161,7 @@ struct ContentView: View {
             }
             Spacer()
             if node.isModified {
-                Text("Modifié").font(.caption.bold).padding(.horizontal, 8).padding(.vertical, 3)
+                Text("Modifié").font(.caption.weight(.bold)).padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Color.green.opacity(0.25))
                     .clipShape(Capsule())
             }
