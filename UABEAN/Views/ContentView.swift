@@ -142,7 +142,7 @@ struct ContentView: View {
             Text("UABEAN").font(.system(size: 38, weight: .black))
                 .foregroundStyle(Color.green)
                 .shadow(color: .green.opacity(0.8), radius: 8)
-            Text("Unity Asset Bundle Extractor — v1.3 iOS").foregroundStyle(.secondary)
+            Text("Unity Asset Bundle Extractor — v1.4 iOS").foregroundStyle(.secondary)
         }
     }
 

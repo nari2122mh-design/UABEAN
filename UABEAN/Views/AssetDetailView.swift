@@ -41,8 +41,10 @@ struct AssetDetailView: View {
                 if StringScanner.isTextFile(path: node.path, data: node.data) {
                     textEditorSection(node)
                 }
-                stringsSection(node)
+                // Le code hex en premier : visible immédiatement en ouvrant
+                // le fichier, sans devoir scroller toute la liste de phrases.
                 hexSection(node)
+                stringsSection(node)
                 exportButton(node)
             } else {
                 Text("Fichier introuvable.").foregroundStyle(.secondary)
@@ -94,14 +96,19 @@ struct AssetDetailView: View {
             if found.isEmpty && !isScanning {
                 Text("Aucun texte détecté (min. 4 caractères).").font(.subheadline).foregroundStyle(.secondary)
             }
-            ForEach(found) { f in
-                FoundStringRow(found: f) { newText in
-                    if let newData = StringScanner.replacing(in: node.data, found: f, newText: newText) {
-                        session.replace(id: node.id, data: newData)
-                        rescan()
+            // LazyVStack : les fichiers volumineux (.assets de plusieurs
+            // centaines de Mo) produisent des milliers de phrases —
+            // on ne rend que celles visibles à l'écran.
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(found) { f in
+                    FoundStringRow(found: f) { newText in
+                        if let newData = StringScanner.replacing(in: node.data, found: f, newText: newText) {
+                            session.replace(id: node.id, data: newData)
+                            rescan()
+                        }
                     }
+                    .id("\(f.id)-\(scanToken)")
                 }
-                .id("\(f.id)-\(scanToken)")
             }
         }
     }
@@ -172,8 +179,17 @@ private struct FoundStringRow: View {
                 Text("\(newLen) octets").font(.caption2)
                     .foregroundStyle(newLen == found.byteLength ? Color.green : Color.orange)
             }
+            Text(found.text).font(.system(.caption, design: .monospaced))
+                .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             TextField(found.text, text: $edited, axis: .vertical).lineLimit(1...4)
                 .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+            if edited != found.text && newLen != found.byteLength {
+                Text("Longueur \(newLen)/\(found.byteLength) octets : il faut exactement \(found.byteLength) octets pour appliquer (règle sûre du binaire).")
+                    .font(.caption2).foregroundStyle(.orange)
+            } else if edited == found.text {
+                Text("Modifie le texte ci-dessus (même nombre d'octets) pour activer Appliquer.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
             Button("Appliquer") { onApply(edited) }
                 .buttonStyle(.bordered).tint(.green).disabled(!valid)
         }
