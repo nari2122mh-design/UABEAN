@@ -25,6 +25,7 @@ struct ContentView: View {
     @State private var search = ""
     @State private var localFiles: [URL] = []
     @State private var dropTargeted = false
+    @Environment(\.scenePhase) private var scenePhase
 
     /// Types acceptés par le sélecteur : [.item] seul laisse iOS griser les
     /// fichiers sans extension ou à extension inconnue (.assets, .ress,
@@ -33,7 +34,7 @@ struct ContentView: View {
     /// l'iOS les reconnaisse comme des données ouvrant le sélecteur.
     private var allowedTypes: [UTType] {
         var types: [UTType] = [.item, .data]
-        for ext in ["unity3d", "dat", "assets", "ress", "bundle"] {
+        for ext in ["unity3d", "dat", "assets", "ress", "resS", "bundle"] {
             if let t = UTType(filenameExtension: ext), !types.contains(t) {
                 types.append(t)
             }
@@ -87,6 +88,11 @@ struct ContentView: View {
             load(url: url)
         }
         .onAppear { refreshLocalFiles() }
+        .onChange(of: scenePhase) { _ in
+            // Refresh quand on revient de l'app Fichiers (fichier copié
+            // dans le dossier UABEAN pendant que l'app était en arrière-plan).
+            if scenePhase == .active { refreshLocalFiles() }
+        }
     }
 
     private var backgroundLayer: some View {
@@ -102,8 +108,8 @@ struct ContentView: View {
             headerView
             openButtonView
             if session.fileName.isEmpty {
-                helpCard
                 localFilesCard
+                helpCard
             } else {
                 summaryCard
                 actionsRow
@@ -136,7 +142,7 @@ struct ContentView: View {
     private var helpCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Formats :").font(.headline)
-            Text("• UnityFS : .bundle, .unity3d, .dat sans extension\n• Fichier seul : .assets, .ress, texte, image\n• 3 façons d'ouvrir un fichier : le bouton ci-dessus, glisser-déposer depuis l'app Fichiers, ou copie le fichier dans le dossier « UABEAN » (app Fichiers > Sur mon iPhone) puis touche-le dans la liste ci-dessous.\n• Modifie les textes/phrases, exporte le fichier ou le bundle ré-encodé, remplace-le dans le jeu, puis signe avec ESign.")
+            Text("• UnityFS : .bundle, .unity3d, .dat sans extension\n• Fichier seul : .assets, .ress, texte, image\n• 3 façons d'ouvrir un fichier : le bouton ci-dessus, glisser-déposer depuis l'app Fichiers, ou copie le fichier dans le dossier « UABEAN » (app Fichiers > Sur mon iPhone) puis touche-le dans la liste ci-dessus.\n• Astuce si un fichier est grisé dans le sélecteur : renomme-le dans Fichiers en ajoutant .dat ou .bundle à la fin du nom, puis réessaie.\n• Modifie les textes/phrases, exporte le fichier ou le bundle ré-encodé, remplace-le dans le jeu, puis signe avec ESign.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }.neonCard()
     }
@@ -151,7 +157,7 @@ struct ContentView: View {
                 }
             }
             if localFiles.isEmpty {
-                Text("Aucun fichier pour le moment. Copie un bundle dans le dossier « UABEAN » de l'app Fichiers (Sur mon iPhone), reviens ici et touche « Actualiser ».")
+                Text("Comment ajouter un fichier dont le nom est grisé dans le sélecteur (extension bizarre ou sans extension, ex. assetindexer.…~3D) :\n1. Ouvre l'app Fichiers → Sur mon iPhone → UABEAN\n2. Copie ton fichier dans ce dossier\n3. Reviens ici : la liste se met à jour toute seule, puis touche le fichier.\nAutre méthode : dans Fichiers, appui long sur le fichier → Partager → « Ouvrir dans UABEAN ».")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 ForEach(localFiles, id: \.self) { url in

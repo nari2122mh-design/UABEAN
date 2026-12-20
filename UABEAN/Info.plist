@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1</string>
+	<string>1.2</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIFileSharingEnabled</key>
@@ -59,6 +59,7 @@
 				<string>com.cratos.uabean.unity3d</string>
 				<string>com.cratos.uabean.assets</string>
 				<string>com.cratos.uabean.ress</string>
+				<string>com.cratos.uabean.resS</string>
 				<string>com.cratos.uabean.dat</string>
 			</array>
 		</dict>
@@ -130,6 +131,23 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>ress</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.cratos.uabean.resS</string>
+			<key>UTTypeDescription</key>
+			<string>Unity Resource File (resS)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>resS</string>
 				</array>
 			</dict>
 		</dict>
