@@ -23,6 +23,23 @@ struct ContentView: View {
     @State private var showError = false
     @State private var shareItem: ShareItem?
     @State private var search = ""
+    @State private var localFiles: [URL] = []
+    @State private var dropTargeted = false
+
+    /// Types acceptés par le sélecteur : [.item] seul laisse iOS griser les
+    /// fichiers sans extension ou à extension inconnue (.assets, .ress,
+    /// .dat, .bundle…). On ajoute les UTType explicites par extension,
+    /// déclarés dans Info.plist (UTExportedTypeDeclarations) pour que
+    /// l'iOS les reconnaisse comme des données ouvrant le sélecteur.
+    private var allowedTypes: [UTType] {
+        var types: [UTType] = [.item, .data]
+        for ext in ["unity3d", "dat", "assets", "ress", "bundle"] {
+            if let t = UTType(filenameExtension: ext), !types.contains(t) {
+                types.append(t)
+            }
+        }
+        return types
+    }
 
     private var filtered: [BundleNode] {
         if search.isEmpty { return session.nodes }
@@ -35,24 +52,41 @@ struct ContentView: View {
                 .background(backgroundLayer)
                 .navigationTitle("UABEAN").navigationBarTitleDisplayMode(.inline)
                 .tint(.green)
-                .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .item],
-                              allowsMultipleSelection: false) { result in
-                    switch result {
-                    case .success(let urls):
-                        if let url = urls.first { load(url: url) }
-                    case .failure(let e):
-                        presentError(e.localizedDescription)
+                .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTargeted) { providers in
+                    // Glisser-déposer depuis l'app Fichiers (vue partagée) :
+                    // contourne les restrictions du sélecteur de fichiers.
+                    guard let provider = providers.first else { return false }
+                    provider.loadObject(ofClass: URL.self) { object, _ in
+                        guard let url = object as? URL else { return }
+                        DispatchQueue.main.async { load(url: url) }
                     }
-                }
-                .alert("Erreur", isPresented: $showError) {
-                    Button("OK") { showError = false }
-                } message: {
-                    Text(errorText ?? "")
-                }
-                .sheet(item: $shareItem) { item in
-                    ShareSheet(url: item.url).ignoresSafeArea()
+                    return true
                 }
         }
+        // Modificateurs au niveau NavigationStack (fiable) plutôt que ScrollView.
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: allowedTypes,
+                      allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first { load(url: url) }
+            case .failure(let e):
+                presentError(e.localizedDescription)
+            }
+        }
+        .alert("Erreur", isPresented: $showError) {
+            Button("OK") { showError = false }
+        } message: {
+            Text(errorText ?? "")
+        }
+        .sheet(item: $shareItem) { item in
+            ShareSheet(url: item.url).ignoresSafeArea()
+        }
+        .onOpenURL { url in
+            // Fichier ouvert via « Ouvrir dans UABEAN » (Fichiers, Telegram, Mail…)
+            refreshLocalFiles()
+            load(url: url)
+        }
+        .onAppear { refreshLocalFiles() }
     }
 
     private var backgroundLayer: some View {
@@ -69,6 +103,7 @@ struct ContentView: View {
             openButtonView
             if session.fileName.isEmpty {
                 helpCard
+                localFilesCard
             } else {
                 summaryCard
                 actionsRow
@@ -101,9 +136,67 @@ struct ContentView: View {
     private var helpCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Formats :").font(.headline)
-            Text("• UnityFS : .bundle, .unity3d, .dat sans extension\n• Fichier seul : .assets, .ress, texte, image\n• Modifie les textes/phrases, exporte le fichier ou le bundle ré-encodé, remplace-le dans le jeu, puis signe avec ESign.")
+            Text("• UnityFS : .bundle, .unity3d, .dat sans extension\n• Fichier seul : .assets, .ress, texte, image\n• 3 façons d'ouvrir un fichier : le bouton ci-dessus, glisser-déposer depuis l'app Fichiers, ou copie le fichier dans le dossier « UABEAN » (app Fichiers > Sur mon iPhone) puis touche-le dans la liste ci-dessous.\n• Modifie les textes/phrases, exporte le fichier ou le bundle ré-encodé, remplace-le dans le jeu, puis signe avec ESign.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }.neonCard()
+    }
+
+    private var localFilesCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Fichiers dans l'app").font(.headline)
+                Spacer()
+                Button { refreshLocalFiles() } label: {
+                    Label("Actualiser", systemImage: "arrow.clockwise").font(.subheadline)
+                }
+            }
+            if localFiles.isEmpty {
+                Text("Aucun fichier pour le moment. Copie un bundle dans le dossier « UABEAN » de l'app Fichiers (Sur mon iPhone), reviens ici et touche « Actualiser ».")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                ForEach(localFiles, id: \.self) { url in
+                    Button { load(url: url) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "doc").foregroundStyle(Color.green)
+                            VStack(alignment: .leading) {
+                                Text(url.lastPathComponent).font(.subheadline).lineLimit(1)
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(fileSize(of: url)), countStyle: .file))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+        }.neonCard()
+    }
+
+    private func fileSize(of url: URL) -> Int {
+        (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+    }
+
+    private func refreshLocalFiles() {
+        let fm = FileManager.default
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            localFiles = []
+            return
+        }
+        var found: [URL] = []
+        // Documents/ (dossier visible dans l'app Fichiers) + Documents/Inbox/
+        // (fichiers reçus via « Ouvrir dans UABEAN »).
+        for dir in [docs, docs.appendingPathComponent("Inbox", isDirectory: true)] {
+            guard let items = try? fm.contentsOfDirectory(at: dir,
+                                                           includingPropertiesForKeys: [.isRegularFileKey],
+                                                           options: [.skipsHiddenFiles]) else { continue }
+            found.append(contentsOf: items.filter {
+                (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            })
+        }
+        localFiles = Array(Set(found)).sorted {
+            $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending
+        }
     }
 
     private var summaryCard: some View {
