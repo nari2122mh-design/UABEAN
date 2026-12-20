@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct NeonCard: ViewModifier {
@@ -16,12 +17,24 @@ extension View { func neonCard() -> some View { modifier(NeonCard()) } }
 
 struct ShareItem: Identifiable { let id = UUID(); let url: URL }
 
+/// Une seule sheet à la fois : sélecteur de fichiers OU partage d'export.
+private enum ActiveSheet: Identifiable {
+    case importer
+    case share(URL)
+    var id: String {
+        switch self {
+        case .importer: return "importer"
+        case .share(let url): return "share-\(url.absoluteString)"
+        }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var session = BundleSession()
-    @State private var showImporter = false
+    @State private var activeSheet: ActiveSheet?
     @State private var errorText: String?
     @State private var showError = false
-    @State private var shareItem: ShareItem?
+    @State private var lastClosedFileName: String?
     @State private var search = ""
     @State private var localFiles: [URL] = []
     @State private var dropTargeted = false
@@ -65,13 +78,20 @@ struct ContentView: View {
                 }
         }
         // Modificateurs au niveau NavigationStack (fiable) plutôt que ScrollView.
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: allowedTypes,
-                      allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls):
-                if let url = urls.first { load(url: url) }
-            case .failure(let e):
-                presentError(e.localizedDescription)
+        // Sélecteur UIKit (asCopy) plutôt que .fileImporter SwiftUI :
+        // copie locale directe, aucun souci de ressource security-scoped.
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .importer:
+                DocumentPicker(contentTypes: allowedTypes) { url in
+                    activeSheet = nil
+                    load(url: url)
+                } onCancel: {
+                    activeSheet = nil
+                }
+                .ignoresSafeArea()
+            case .share(let url):
+                ShareSheet(url: url).ignoresSafeArea()
             }
         }
         .alert("Erreur", isPresented: $showError) {
@@ -79,12 +99,8 @@ struct ContentView: View {
         } message: {
             Text(errorText ?? "")
         }
-        .sheet(item: $shareItem) { item in
-            ShareSheet(url: item.url).ignoresSafeArea()
-        }
         .onOpenURL { url in
             // Fichier ouvert via « Ouvrir dans UABEAN » (Fichiers, Telegram, Mail…)
-            refreshLocalFiles()
             load(url: url)
         }
         .onAppear { refreshLocalFiles() }
@@ -126,12 +142,12 @@ struct ContentView: View {
             Text("UABEAN").font(.system(size: 38, weight: .black))
                 .foregroundStyle(Color.green)
                 .shadow(color: .green.opacity(0.8), radius: 8)
-            Text("Unity Asset Bundle Extractor — v1 iOS").foregroundStyle(.secondary)
+            Text("Unity Asset Bundle Extractor — v1.3 iOS").foregroundStyle(.secondary)
         }
     }
 
     private var openButtonView: some View {
-        Button { showImporter = true } label: {
+        Button { activeSheet = .importer } label: {
             Label("Ouvrir un bundle / fichier", systemImage: "folder.badge.plus")
                 .font(.headline).frame(maxWidth: .infinity)
         }
@@ -157,7 +173,7 @@ struct ContentView: View {
                 }
             }
             if localFiles.isEmpty {
-                Text("Comment ajouter un fichier dont le nom est grisé dans le sélecteur (extension bizarre ou sans extension, ex. assetindexer.…~3D) :\n1. Ouvre l'app Fichiers → Sur mon iPhone → UABEAN\n2. Copie ton fichier dans ce dossier\n3. Reviens ici : la liste se met à jour toute seule, puis touche le fichier.\nAutre méthode : dans Fichiers, appui long sur le fichier → Partager → « Ouvrir dans UABEAN ».")
+                Text("Comment ajouter un fichier dont le nom est grisé dans le sélecteur (extension bizarre ou sans extension, ex. assetindexer.…~3D) :\n1. Ouvre l'app Fichiers → Sur mon iPhone → UABEAN\n2. Copie ton fichier dans ce dossier\n3. Reviens ici : la liste se met à jour toute seule et le fichier le plus récent se charge automatiquement (sinon touche-le dans la liste).\nAutre méthode : dans Fichiers, appui long sur le fichier → Partager → « Ouvrir dans UABEAN ».")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 ForEach(localFiles, id: \.self) { url in
@@ -203,6 +219,23 @@ struct ContentView: View {
         localFiles = Array(Set(found)).sorted {
             $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending
         }
+        autoLoadNewestLocalFile()
+    }
+
+    /// Méthode infaillible pour les fichiers au nom bizarre (extension
+    /// inconnue, grisés dans le sélecteur) : dès qu'un nouveau fichier
+    /// arrive dans le dossier de l'app, il se charge tout seul au retour
+    /// dans l'app — aucun tap nécessaire. Le fichier qu'on vient de
+    /// fermer (Fermer) n'est jamais rechargé automatiquement.
+    private func autoLoadNewestLocalFile() {
+        guard session.fileName.isEmpty else { return }
+        let candidates = localFiles.filter { $0.lastPathComponent != lastClosedFileName }
+        let newest = candidates.max { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            return da < db
+        }
+        if let newest { load(url: newest) }
     }
 
     private var summaryCard: some View {
@@ -226,7 +259,7 @@ struct ContentView: View {
             }
             .buttonStyle(.borderedProminent).tint(.green)
             .disabled(!session.isUnityFS)
-            Button(role: .destructive) { session.reset(); search = "" } label: {
+            Button(role: .destructive) { lastClosedFileName = session.fileName; session.reset(); search = "" } label: {
                 Label("Fermer", systemImage: "xmark")
             }.buttonStyle(.bordered)
         }
@@ -300,7 +333,48 @@ struct ContentView: View {
             let data = try session.repackedData()
             let base = (session.fileName as NSString).deletingPathExtension
             let url = try Exporter.temporaryFile(data: data, filename: "\(base.isEmpty ? "UABEAN" : base)_mod.bundle")
-            shareItem = ShareItem(url: url)
+            activeSheet = .share(url)
         } catch { presentError(error.localizedDescription) }
+    }
+}
+
+/// Sélecteur de fichiers UIKit en copie locale (asCopy: true) : le fichier
+/// choisi est copié dans le conteneur de l'app, donc lisible directement
+/// sans passer par les ressources security-scoped (source d'échecs
+/// silencieux avec .fileImporter sur certaines versions d'iOS).
+private struct DocumentPicker: UIViewControllerRepresentable {
+    let contentTypes: [UTType]
+    let onPick: (URL) -> Void
+    let onCancel: () -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
+        picker.delegate = context.coordinator
+        picker.allowsMultipleSelection = false
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPick: onPick, onCancel: onCancel)
+    }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (URL) -> Void
+        let onCancel: () -> Void
+
+        init(onPick: @escaping (URL) -> Void, onCancel: @escaping () -> Void) {
+            self.onPick = onPick
+            self.onCancel = onCancel
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first { onPick(url) } else { onCancel() }
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onCancel()
+        }
     }
 }
